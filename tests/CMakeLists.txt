@@ -21,6 +21,12 @@ if(NOT MSVC)
     target_link_options(test_hsv PRIVATE -fsanitize=float-cast-overflow)
 endif()
 
-foreach(t test_mempool test_hsv)
+# With ThreadSanitizer, to catch data races: add -DCMAKE_CXX_FLAGS=-fsanitize=thread
+find_package(Threads REQUIRED)
+add_executable(test_lfq test_lfq.cpp)
+target_include_directories(test_lfq PRIVATE ${ROOT}/Performance/Structures)
+target_link_libraries(test_lfq PRIVATE Threads::Threads)
+
+foreach(t test_mempool test_hsv test_lfq)
     add_test(NAME ${t} COMMAND ${t})
 endforeach()
