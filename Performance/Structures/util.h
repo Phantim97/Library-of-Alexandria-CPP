@@ -4,6 +4,10 @@
 
 #ifndef LIBRARY_OF_ALEXANDRIA_CPP_UTIL_H
 #define LIBRARY_OF_ALEXANDRIA_CPP_UTIL_H
+#include <cstdlib>
+#include <iostream>
+#include <string>
+
 inline void ASSERT(bool cond, const std::string& msg) noexcept
 {
 	if (!cond)

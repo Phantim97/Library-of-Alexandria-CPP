@@ -5,79 +5,87 @@
 #ifndef LIBRARY_OF_ALEXANDRIA_CPP_MEMPOOL_H
 #define LIBRARY_OF_ALEXANDRIA_CPP_MEMPOOL_H
 
-#include <vector>
+#include <new>
 #include <string>
+#include <utility>
+#include <vector>
 #include "util.h"
 
 template<typename T>
 class MemPool final
 {
 private:
-	struct ObjectBlock
+	//A free block stores a pointer to the next free block, so finding one is O(1) and needs no search.
+	//A used block stores the T. The two never overlap in time, so they share the same bytes.
+	union Block
 	{
-		T obj_;
-		bool is_free_ = true;
+		Block* next_free_;
+		alignas(T) unsigned char storage_[sizeof(T)];
 	};
 
-	std::vector<ObjectBlock> store_;
-	size_t next_free_idx_ = 0;
+	std::vector<Block> store_;
+	std::vector<bool> in_use_; //Only for the checks in deallocate and for cleanup
+	Block* free_head_ = nullptr; //nullptr means the pool is full
 
-	void update_next_free_idx() noexcept
+	T* object_at(const size_t idx) noexcept
 	{
-		const size_t initial_free_idx = next_free_idx_;
+		return std::launder(reinterpret_cast<T*>(store_[idx].storage_));
+	}
 
-		while (!store_[next_free_idx_].is_free_)
+public:
+	//Preallocate the array, without constructing any T, and link every block into the free list
+	explicit MemPool(size_t num_elements) : store_(num_elements), in_use_(num_elements, false)
+	{
+		for (size_t i = 0; i < num_elements; ++i)
 		{
-			next_free_idx_++;
+			store_[i].next_free_ = (i + 1 < num_elements) ? &store_[i + 1] : nullptr;
+		}
 
-			if (next_free_idx_ == store_.size()) [[unlikely]]
-			{
-				next_free_idx_ = 0;
-			}
+		free_head_ = num_elements > 0 ? &store_[0] : nullptr;
+	}
 
-			if (initial_free_idx == next_free_idx_) [[unlikely]]
+	//Objects still allocated when the pool goes away are destroyed, so what they own is freed
+	~MemPool()
+	{
+		for (size_t i = 0; i < store_.size(); ++i)
+		{
+			if (in_use_[i])
 			{
-				ASSERT(initial_free_idx != next_free_idx_, "Memory Pool out of Memory");
+				object_at(i)->~T();
 			}
 		}
-	}
-public:
-	//Preallocate the array
-	explicit MemPool(size_t num_elements) : store_(num_elements, {T(), true})
-	{
-		ASSERT(reinterpret_cast<const ObjectBlock*>(&(store_[0].obj_)) == &(store_[0]),
-		       "T object should be first member of ObjectBlock.");
 	}
 
 	MemPool() = delete;
 	MemPool(const MemPool&) = delete;
-	MemPool(const MemPool&&) = delete;
+	MemPool(MemPool&&) = delete;
 	MemPool& operator=(const MemPool&) = delete;
-	MemPool& operator=(const MemPool&&) = delete;
+	MemPool& operator=(MemPool&&) = delete;
 
 	template<typename... Args>
-	T* allocate(Args... args) noexcept
+	T* allocate(Args&&... args) noexcept
 	{
-		//Captures the underlying type of the expression store_[next_free_idx_] and removes any ref qualifiers from it.
-		using BlockType = typename std::remove_reference<decltype(store_[next_free_idx_])>::type;
+		ASSERT(free_head_ != nullptr, "Memory Pool out of Memory");
 
-		BlockType* obj_block = &(store_[next_free_idx_]);
-		ASSERT(obj_block->is_free_, "Expected free ObjectBlock at index:" + std::to_string(next_free_idx_));
-		T* ret = &(obj_block->obj_);
-		ret = new(ret) T(args...); // placement new
-		obj_block->is_free_ = false;
+		Block* block = free_head_;
+		free_head_ = block->next_free_; //Pop the head of the free list
+		in_use_[block - store_.data()] = true;
 
-		update_next_free_idx();
-
-		return ret;
+		return new(block->storage_) T(std::forward<Args>(args)...); // placement new
 	}
 
 	void deallocate(const T* elem) noexcept
 	{
-		const auto elem_index = (reinterpret_cast<const ObjectBlock*>(elem) - &store_[0]);
+		const auto elem_index = reinterpret_cast<const Block*>(elem) - store_.data();
 		ASSERT(elem_index >= 0 && static_cast<size_t>(elem_index) < store_.size(), "Element being deallocated does not belong in this memory pool");
-		ASSERT(!store_[elem_index].is_free_, "Expected in-use ObjectBlock at idx: " + std::to_string(elem_index));
-		store_[elem_index].is_free_ = true;
+		ASSERT(in_use_[elem_index], "Expected in-use ObjectBlock at idx: " + std::to_string(elem_index));
+
+		object_at(elem_index)->~T(); //Placement new needs a matching destructor call
+		in_use_[elem_index] = false;
+
+		Block* block = &store_[elem_index];
+		block->next_free_ = free_head_; //Push onto the free list
+		free_head_ = block;
 	}
 };
 #endif //LIBRARY_OF_ALEXANDRIA_CPP_MEMPOOL_H
