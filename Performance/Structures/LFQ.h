@@ -47,7 +47,10 @@ public:
 
 	void update_write_idx() noexcept
 	{
-		ASSERT(num_elements_ != store_.size(), "Wrote to a full queue");
+		if (num_elements_ == store_.size()) //Checked first, so the message is only built on failure
+		{
+			ASSERT(false, "Wrote to a full queue");
+		}
 		next_write_index_ = (next_write_index_ + 1) % store_.size();
 		num_elements_++; //Last, so the reader only sees the element once it is written
 	}
