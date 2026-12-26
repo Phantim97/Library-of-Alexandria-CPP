@@ -68,13 +68,13 @@ public:
 
 	void update_read_idx() noexcept
 	{
+		if (num_elements_ == 0) //Checked first, so the message is only built on failure
+		{
+			char thread_name[64];
+			pthread_getname_np(pthread_self(), thread_name, sizeof(thread_name));
+			ASSERT(false, "Read an invalid element in: " + std::string(thread_name));
+		}
 		next_read_index_ = (next_read_index_ + 1) % store_.size();
-
-		char thread_name[64];
-		pthread_getname_np(pthread_self(), thread_name, sizeof(thread_name));
-		std::string thread_name_str(thread_name);
-
-		ASSERT(num_elements_ != 0, "Read an invalid element in: " + thread_name_str);
 		num_elements_--; //Last, so the writer only reuses the slot once it is read
 	}
 
